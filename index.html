@@ -749,6 +749,13 @@ body {
       <span class="card-poke-name" id="atk-poke-name">—</span>
       <span class="type-badge" id="atk-type1-badge" style="display:none;"></span>
       <span class="type-badge" id="atk-type2-badge" style="display:none;"></span>
+      <!-- 攻撃側カードリセットボタン -->
+      <button onclick="resetAtk()" style="
+        background:transparent;border:1px solid var(--atk-bdr);border-radius:6px;
+        color:var(--atk);font-size:12px;padding:2px 8px;cursor:pointer;
+        flex-shrink:0;opacity:0.7;transition:opacity .15s;
+      " onmouseenter="this.style.opacity='1'" onmouseleave="this.style.opacity='0.7'"
+         ontouchstart="this.style.opacity='1'" ontouchend="this.style.opacity='0.7'">✕</button>
     </div>
 
     <!-- 種族値テキスト（選択後に表示） -->
@@ -870,6 +877,13 @@ body {
       <span class="card-poke-name" id="def-poke-name">—</span>
       <span class="type-badge" id="def-type1-badge" style="display:none;"></span>
       <span class="type-badge" id="def-type2-badge" style="display:none;"></span>
+      <!-- 防御側カードリセットボタン -->
+      <button onclick="resetDef()" style="
+        background:transparent;border:1px solid var(--def-bdr);border-radius:6px;
+        color:var(--def);font-size:12px;padding:2px 8px;cursor:pointer;
+        flex-shrink:0;opacity:0.7;transition:opacity .15s;
+      " onmouseenter="this.style.opacity='1'" onmouseleave="this.style.opacity='0.7'"
+         ontouchstart="this.style.opacity='1'" ontouchend="this.style.opacity='0.7'">✕</button>
     </div>
 
     <!-- 種族値テキスト -->
@@ -2269,6 +2283,8 @@ function setAbilityMode(side, mode){
     if([...sel.options].some(o => o.value === prev)) sel.value = prev;
     updateAbilityDesc(side);
   }
+  // 切り替え後にダメージ再計算
+  calcDmg();
 }
 // 実数値を手動入力したとき
 // ポケモン選択中（BaseRawあり）は種族値を保持したままcalcDmgのみ呼ぶ
@@ -3235,6 +3251,148 @@ function toggleCrit(){
   btn.style.background  = cb.checked ? '#5a2a00'        : 'var(--inp-bg)';
   btn.style.borderColor = cb.checked ? 'var(--yellow)'  : 'var(--border2)';
   btn.style.color       = cb.checked ? 'var(--yellow)'  : 'var(--text3)';
+  calcDmg();
+}
+
+// ===== 攻撃側カードのみリセット =====
+function resetAtk(){
+  // ポケモンデータをクリア
+  atkPoke = null;
+  atkFormKey = 'normal';
+  atkBaseRaw = null;
+  atkRank = 0;
+
+  // 入力欄をクリア
+  document.getElementById('atk-poke-inp').value = '';
+  document.getElementById('atk-val').value = '';
+
+  // EV（能力値）を0にリセット
+  document.getElementById('atk-ev').value = '0';
+  updateEvTogBtn('atk-ev');
+
+  // 性格ボタンを1.0にリセット
+  ['09','10','11'].forEach(k => {
+    const el = document.getElementById('atk-nat-' + k);
+    if(el) el.classList.toggle('active', k === '10');
+  });
+
+  // ランク表示をリセット
+  const rankDisp = document.getElementById('atk-rank-disp');
+  rankDisp.textContent = '0';
+  rankDisp.style.color = 'var(--text)';
+
+  // ポケモン名・種族値・フォームチップをリセット
+  document.getElementById('atk-poke-name').textContent = '—';
+  document.getElementById('atk-base-stats').classList.remove('show');
+  document.getElementById('atk-form-chips').innerHTML = '';
+
+  // stat-previewを非表示
+  document.getElementById('atk-stat-preview').textContent = '';
+
+  // タイプバッジを非表示
+  ['atk-type1-badge','atk-type2-badge'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el){ el.style.display = 'none'; el.textContent = ''; }
+  });
+
+  // 道具セレクトをリセット
+  const atkItem = document.getElementById('atk-item-sel');
+  if(atkItem) atkItem.value = '4096|none';
+
+  // 特性セレクト・ON/OFF・説明をリセット
+  const atkAbSel  = document.getElementById('atk-ability-sel');
+  const atkAbOn   = document.getElementById('atk-ability-on');
+  const atkAbDesc = document.getElementById('atk-ability-desc');
+  if(atkAbSel)  atkAbSel.innerHTML = '<option value="">補正なし</option>';
+  if(atkAbOn)   atkAbOn.checked = false;
+  if(atkAbDesc) atkAbDesc.textContent = '';
+
+  // 特性モードを固有に戻す
+  setAbilityMode('atk', 'native');
+
+  // A/C参照ラベルをリセット
+  updateAtkStatRefLabel('');
+
+  // nat隠しチェックをリセット
+  const atkNat = document.getElementById('atk-nat');
+  if(atkNat) atkNat.checked = false;
+
+  // ダメージを再計算
+  calcDmg();
+}
+
+// ===== 防御側カードのみリセット =====
+function resetDef(){
+  // ポケモンデータをクリア
+  defPoke = null;
+  defFormKey = 'normal';
+  defBaseRaw = null;
+  hpBaseRaw = null;
+  defRank = 0;
+
+  // 入力欄をクリア
+  document.getElementById('def-poke-inp').value = '';
+  document.getElementById('def-val').value = '';
+  document.getElementById('def-hp').value = '';
+
+  // EV（能力値・HP）を0にリセット
+  ['def-ev','hp-ev'].forEach(id => {
+    document.getElementById(id).value = '0';
+    updateEvTogBtn(id);
+  });
+
+  // 性格ボタンを1.0にリセット
+  ['09','10','11'].forEach(k => {
+    const el = document.getElementById('def-nat-' + k);
+    if(el) el.classList.toggle('active', k === '10');
+  });
+
+  // ランク表示をリセット
+  const rankDisp = document.getElementById('def-rank-disp');
+  rankDisp.textContent = '0';
+  rankDisp.style.color = 'var(--text)';
+
+  // ポケモン名・種族値・フォームチップをリセット
+  document.getElementById('def-poke-name').textContent = '—';
+  document.getElementById('def-base-stats').classList.remove('show');
+  document.getElementById('def-form-chips').innerHTML = '';
+
+  // stat-previewを非表示
+  ['def-stat-preview','hp-stat-preview'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el) el.textContent = '';
+  });
+
+  // タイプバッジを非表示
+  ['def-type1-badge','def-type2-badge'].forEach(id => {
+    const el = document.getElementById(id);
+    if(el){ el.style.display = 'none'; el.textContent = ''; }
+  });
+
+  // 道具セレクトをリセット
+  const defItem = document.getElementById('def-item-sel');
+  if(defItem) defItem.value = '4096|none';
+
+  // 特性セレクト・ON/OFF・説明をリセット
+  const defAbSel  = document.getElementById('def-ability-sel');
+  const defAbOn   = document.getElementById('def-ability-on');
+  const defAbDesc = document.getElementById('def-ability-desc');
+  if(defAbSel)  defAbSel.innerHTML = '<option value="">補正なし</option>';
+  if(defAbOn)   defAbOn.checked = false;
+  if(defAbDesc) defAbDesc.textContent = '';
+
+  // 特性モードを固有に戻す
+  setAbilityMode('def', 'native');
+
+  // nat隠しチェックをリセット
+  const defNat = document.getElementById('def-nat');
+  if(defNat) defNat.checked = false;
+
+  // HP割合を100%にリセット
+  hpPctOverride = 100;
+  syncHpPctUI();
+
+  // ダメージを再計算
   calcDmg();
 }
 
