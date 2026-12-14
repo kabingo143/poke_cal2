@@ -569,6 +569,7 @@ body {
   transition: height .28s cubic-bezier(.32,1,.48,1);
   overflow: hidden;
 }
+.result-footer.typing-hide { display: none; }  /* ページ側の入力中は結果の帯を隠す */
 .result-inner {
   max-width: 480px;
   margin: 0 auto;
@@ -3573,6 +3574,22 @@ document.addEventListener('DOMContentLoaded', () => {
   const footer = document.getElementById('result-footer');
   const handle = document.getElementById('sheet-handle');
   const scroll = document.getElementById('sheet-scroll');
+
+  // キーボードが出る入力欄か判定（チェックボックス等は除外）
+  const isTextField = el => !!el && (el.tagName === 'TEXTAREA' ||
+    (el.tagName === 'INPUT' && !['checkbox','radio','button','submit','range','color'].includes(el.type)));
+
+  // ページ側の入力欄にフォーカス中は、結果の帯をキーボード上に出さないよう隠す
+  document.addEventListener('focusin', e => {
+    if(isTextField(e.target) && !footer.contains(e.target)) footer.classList.add('typing-hide');
+  });
+  // フォーカスが外れたら、少し待って（入力欄の切替でチラつかないよう）再表示
+  document.addEventListener('focusout', () => {
+    setTimeout(() => {
+      const a = document.activeElement;
+      if(!(isTextField(a) && !footer.contains(a))) footer.classList.remove('typing-hide');
+    }, 120);
+  });
 
   // ハンドルバータップでトグル
   handle.addEventListener('click', toggleSheet);
