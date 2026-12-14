@@ -181,11 +181,15 @@ body {
 /* ===== オートコンプリート ===== */
 .ac-wrap { position: relative; margin-bottom: 8px; }
 .ac-drop {
-  position: fixed;
+  /* .ac-wrap(relative)基準で入力欄の直下に固定。入力欄と一緒に動く */
+  position: absolute;
+  left: 0;
+  top: calc(100% + 2px);
+  width: 100%;
   background: #1e2d45;
   border: 1px solid #3a5a7a;
   border-radius: 8px;
-  z-index: 9999;
+  z-index: 50;   /* ヘッダー(200)・結果フッター(100)より後ろ */
   max-height: 220px;
   overflow-y: auto;
   display: none;
@@ -1317,7 +1321,7 @@ const ABILITY_MAP = {
   'きれあじ':       {side:'atk', type:'power', val:6144, attr:'切'},  // 属性「切」の技のみ補正
   'テクニシャン':   {side:'atk', type:'power', val:6144},
   'ねつぼうそう':   {side:'atk', type:'power', val:6144},
-  'どくぼうそう':   {side:'atk', type:'power', val:6144},
+  'どくぼうそう':   {side:'atk', type:'atk',   val:8192},  // 攻撃×2
   'がんじょうあご': {side:'atk', type:'power', val:6144, attr:'噛'},  // 属性「噛」の技のみ補正
   'メガランチャー': {side:'atk', type:'power', val:6144, attr:'波'},  // 属性「波」の技のみ補正
   'クォークチャージ':{side:'both',atkType:'atk',atkVal:5325, defType:'def',defVal:5325},
@@ -1348,6 +1352,7 @@ const ABILITY_MAP = {
   'ファーコート':   {side:'def', type:'def',   val:8192},
   'マルチスケイル': {side:'def', type:'damage', val:2048},
   'もふもふ':       {side:'def', type:'damage', val:2048, attr:'接'},  // 属性「接」の技のとき
+  'はどうのぼうご': {side:'def', type:'damage', val:2048, attr:'接'},  // 接触技のダメージ×0.5
   'こおりのりんぷん':{side:'def', type:'damage', val:2048},
   'ハードロック':   {side:'def', type:'damage', val:3072, special:'filter'},  // こうかばつぐん以上のとき
   'フィルター':     {side:'def', type:'damage', val:3072, special:'filter'},  // フィルターと同効果
@@ -1652,7 +1657,7 @@ function updateAbilitySelect(side, fd){
   const prev = sel.value;
   sel.innerHTML = '<option value="">補正なし</option>';
 
-  if(!fd || !fd.ab){ desc.textContent=''; return; }
+  if(!fd || !fd.ab){ desc.textContent=''; updateAbilityToggle(side); return; }
 
   // ab配列から有効な特性のみ追加
   const abs = fd.ab.filter(a => a && a !== 'null' && a !== null);
@@ -1705,10 +1710,33 @@ function updateAbilityDesc(side){
   const generalMatch = sel.value.match(/^__(atk|def)_(\w+)_(\d+)$/);
   if(generalMatch){
     desc.textContent = '';
+    updateAbilityToggle(side);
     return;
   }
   const info = ABILITY_MAP[sel.value];
   desc.textContent = info ? abilityDesc(info, side) : (sel.value ? '（補正なし）' : '');
+  updateAbilityToggle(side);
+}
+
+/** 固有モードで倍率の無い特性（補正なし/ABILITY_MAP未登録）のときON/OFFチェックを無効化 */
+function updateAbilityToggle(side){
+  const sel = document.getElementById(side+'-ability-sel');
+  const on  = document.getElementById(side+'-ability-on');
+  const nativeBtn = document.getElementById(side+'-ab-mode-native');
+  if(!sel || !on) return;
+  // 汎用モードは補正値を直接選ぶので常に操作可能
+  const isNative = nativeBtn ? nativeBtn.classList.contains('active') : true;
+  const noEffect = isNative && (!sel.value || !ABILITY_MAP[sel.value]);
+  on.disabled = noEffect;
+  on.style.opacity = noEffect ? '0.35' : '';
+  on.style.cursor  = noEffect ? 'not-allowed' : '';
+  if(noEffect && on.checked){
+    // 無効化時はチェックを外し、ポケモンごとの記憶も解除
+    on.checked = false;
+    const poke = side === 'atk' ? atkPoke : defPoke;
+    const mem  = poke ? abilityMemory.get(poke.n) : null;
+    if(mem) mem.abilityOn = false;
+  }
 }
 
 function onAtkAbilityChange(){
@@ -1826,11 +1854,7 @@ function searchWaza(q){
 /** ドロップダウンを描画して表示位置を設定する共通処理 */
 function showDrop(dropEl, inpEl, html){
   dropEl.innerHTML = html;
-  const rect = inpEl.getBoundingClientRect();
-  dropEl.style.left  = rect.left+'px';
-  dropEl.style.top   = (rect.bottom+2)+'px';
-  dropEl.style.width = rect.width+'px';
-  dropEl.classList.add('show');
+  dropEl.classList.add('show');  // 位置はCSS(.ac-wrap基準)で決まる
 }
 
 // mousedown で候補をクリックした場合にblurより先に確定済みフラグを立てる
@@ -1845,8 +1869,8 @@ function acSearch(side, q){
   if(!hits.length){ drop.classList.remove('show'); return; }
   const html = hits.map((n,i)=>
     `<div class="ac-item" data-name="${n}" data-idx="${i}"
-      onmousedown="event.preventDefault();acSelect('${side}','${n.replace(/'/g,"\\'")}'')"
-      ontouchstart="event.preventDefault();acSelect('${side}','${n.replace(/'/g,"\\'")}')">
+      onmousedown="event.preventDefault()"
+      onclick="acSelect('${side}','${n.replace(/'/g,"\\'")}')">
       ${n}</div>`
   ).join('');
   showDrop(drop, document.getElementById(side+'-poke-inp'), html);
@@ -1875,20 +1899,8 @@ function acSelect(side, name){
  * blur時の自動確定はこちらを使う
  */
 function closeAc(side){
-  const drop = document.getElementById(side+'-ac-drop');
-  if(!drop.classList.contains('show')) return;
-  const inp = document.getElementById(side+'-poke-inp');
-  const items = drop.querySelectorAll('.ac-item');
-  drop.classList.remove('show');
-  // 入力欄が空なら確定しない
-  if(!inp.value.trim()) return;
-  // アクティブ候補 or 先頭を確定（acSelectを直接呼ばずinlineで処理して循環を防ぐ）
-  const target = [...items].find(el=>el.classList.contains('active')) || items[0];
-  if(target){
-    const name = target.dataset.name;
-    inp.value = name;
-    applyPokeToSide(side, name);
-  }
+  // 入力欄から離れたときは候補欄を閉じるだけ（勝手に候補を確定しない）
+  document.getElementById(side+'-ac-drop').classList.remove('show');
 }
 
 function acKey(e, side){
@@ -1923,8 +1935,8 @@ function wazaSearch(q){
       ? w.a.map(a=>`<span style="font-size:9px;color:var(--green);border:1px solid var(--green);border-radius:3px;padding:0 3px;line-height:1.6;">${a}</span>`).join('')
       : '';
     return `<div class="ac-item" data-power="${w.p}" data-cat="${w.c||''}" data-name="${w.n.replace(/"/g,'&quot;')}" data-idx="${i}"
-      onmousedown="event.preventDefault();wazaSelect('${w.n.replace(/'/g,"\\'")}',${w.p},'${w.c||''}')" 
-      ontouchstart="event.preventDefault();wazaSelect('${w.n.replace(/'/g,"\\'")}',${w.p},'${w.c||''}')">
+      onmousedown="event.preventDefault()"
+      onclick="wazaSelect('${w.n.replace(/'/g,"\\'")}',${w.p},'${w.c||''}')">
       <span style="flex:1;">${w.n}</span>
       <span style="display:flex;gap:3px;">${badges}</span>
       <span style="color:var(--yellow);font-size:11px;min-width:24px;text-align:right;">${w.p ?? '可変'}</span>
@@ -2014,30 +2026,9 @@ function updateAtkStatRefLabel(moveName){
   else                              el.textContent = '';
 }
 
-/**
- * blur時に技候補を先頭自動確定
- * wazaSelectを呼ばずinlineで処理して循環を防ぐ
- */
 function closeWaza(){
-  const drop = document.getElementById('waza-drop');
-  if(!drop.classList.contains('show')) return;
-  const inp = document.getElementById('move-inp');
-  const items = drop.querySelectorAll('.ac-item');
-  drop.classList.remove('show');
-  // 入力欄が空なら確定しない
-  if(!inp.value.trim()) return;
-  const target = [...items].find(el=>el.classList.contains('active')) || items[0];
-  if(target){
-    const name  = target.dataset.name;
-    const power = parseInt(target.dataset.power);
-    const cat   = target.dataset.cat || '';
-    inp.value = name;
-    document.getElementById('move-power').value = power;
-    if(cat === 'ぶつり'){  setAtkType('A'); setDefType('B'); }
-    else if(cat === 'とくしゅ'){ setAtkType('C'); setDefType('D'); }
-    autoTypeCalc();
-    calcDmg();
-  }
+  // 入力欄から離れたときは候補欄を閉じるだけ（勝手に技を確定しない）
+  document.getElementById('waza-drop').classList.remove('show');
 }
 
 function wazaKey(e){
@@ -3596,7 +3587,9 @@ document.addEventListener('DOMContentLoaded', () => {
   footer.addEventListener('touchend', e => {
     document.body.style.overflow = '';
     const dy = swipeStartY - e.changedTouches[0].clientY;
-    if(dy > 30 && !drawerOpen) expandSheet();   // 上スワイプ30px以上で開く
+    // 入力欄にフォーカス中(キーボード表示中)は誤操作防止のためスワイプで開かない
+    const typing = ['INPUT','TEXTAREA'].includes(document.activeElement?.tagName);
+    if(dy > 30 && !drawerOpen && !typing) expandSheet();   // 上スワイプ30px以上で開く
     if(dy < -40 && drawerOpen) collapseSheet(); // 下スワイプ40px以上で閉じる
   }, { passive: true });
 
