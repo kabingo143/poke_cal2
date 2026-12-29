@@ -534,6 +534,10 @@ body {
   font-size: 11px; font-weight: 700; padding: 4px 6px;
 }
 
+/* 定数ダメージ・回復: ボタン行と合計表示 */
+.const-row { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+.const-summary { margin-top: 6px; font-size: 12px; font-weight: 700; color: var(--text3); }
+
 /* 特性 固有/汎用トグルボタン */
 .ab-mode-btn {
   background: var(--inp-bg); border: 1px solid var(--inp-bdr);
@@ -1215,6 +1219,32 @@ body {
         </div>
       </div>
 
+      <!-- 定数ダメージ・回復（1回だけ現在HPに反映） -->
+      <div class="detail-section">
+        <div class="detail-section-title">定数ダメージ・回復</div>
+        <div class="hp-now-row">
+          <span class="hp-now-label">定数</span>
+          <input class="hp-now-inp" type="number" id="const-dmg" step="1"
+            placeholder="0" oninput="onConstInput()" onclick="this.select()">
+          <span style="font-size:10px;color:var(--text3);">＋ダメージ / −回復</span>
+        </div>
+        <!-- ダメージ/回復の切替とクリア -->
+        <div class="const-row">
+          <button class="triple-hit-btn active" id="const-mode-dmg" onclick="setConstMode('dmg')">ダメージ</button>
+          <button class="triple-hit-btn" id="const-mode-heal" onclick="setConstMode('heal')">回復</button>
+          <button class="triple-hit-btn" onclick="clearConst()">クリア</button>
+        </div>
+        <!-- 押すたびに最大HPの割合ぶんを加算（回復モードは減算） -->
+        <div class="const-row">
+          <button class="triple-hit-btn" id="const-btn-16" onclick="pressConst(16)">1/16</button>
+          <button class="triple-hit-btn" id="const-btn-8"  onclick="pressConst(8)">1/8</button>
+          <button class="triple-hit-btn" id="const-btn-6"  onclick="pressConst(6)">1/6</button>
+          <button class="triple-hit-btn" id="const-btn-4"  onclick="pressConst(4)">1/4</button>
+        </div>
+        <!-- いまの合計 -->
+        <div class="const-summary" id="const-summary">合計 なし</div>
+      </div>
+
       <!-- 今後の詳細設定をここに追加 -->
 
       <!-- 連続技 発数設定（トリプルアクセル以外の連続技用） -->
@@ -1318,6 +1348,73 @@ function syncCondActive(){
     document.querySelectorAll('#cond-power .triple-hit-btn')
       .forEach((b,i)=>b.classList.toggle('active', i===idx));
   }
+}
+
+// ===== 定数ダメージ・回復（割合ボタンの加算） =====
+let constMode   = 'dmg';                     // 'dmg'=押すと加算 / 'heal'=押すと減算
+const constCounts = {16:0, 8:0, 6:0, 4:0};   // 割合(1/n)ごとの押した回数（回復は負）
+
+/** 割合ボタン1回ぶんの量（最大HP÷n、端数切り捨て・最低1） */
+function constUnit(n, hpFull){ return Math.max(1, Math.floor(hpFull / n)); }
+
+/** 現在の最大HPを返す（未入力なら0） */
+function getDefHpFull(){ return parseInt(document.getElementById('def-hp')?.value) || 0; }
+
+/** 押した回数から合計を求めて数字欄へ入れる（最大HPが変わっても追従） */
+function syncConstFromCounts(hpFull){
+  if(!Object.values(constCounts).some(c=>c)) return;   // 直接入力中は触らない
+  if(!hpFull) return;
+  const total = Object.keys(constCounts).reduce((t,n)=>t + constCounts[n]*constUnit(+n, hpFull), 0);
+  document.getElementById('const-dmg').value = total || '';
+}
+
+/** ボタンの回数表示・光り方・合計表示を更新 */
+function updateConstUI(hpFull){
+  if(hpFull === undefined) hpFull = getDefHpFull();
+  Object.keys(constCounts).forEach(n=>{
+    const b = document.getElementById('const-btn-'+n);
+    if(!b) return;
+    const c = constCounts[n];
+    b.textContent = '1/'+n + (c ? ' ×'+c : '');
+    b.classList.toggle('active', c !== 0);
+  });
+  document.getElementById('const-mode-dmg')?.classList.toggle('active', constMode==='dmg');
+  document.getElementById('const-mode-heal')?.classList.toggle('active', constMode==='heal');
+  // 合計（数字欄の値をそのまま表示: ＋ダメージ / −回復）
+  const v = parseInt(document.getElementById('const-dmg')?.value) || 0;
+  const el = document.getElementById('const-summary');
+  if(!el) return;
+  if(!v){ el.textContent = '合計 なし'; el.style.color = 'var(--text3)'; return; }
+  const pct = hpFull ? `（最大HPの${Math.round(Math.abs(v)/hpFull*100)}%）` : '';
+  el.textContent = `合計 ${v>0 ? 'ダメージ' : '回復'} ${Math.abs(v)}${pct}`;
+  el.style.color = v>0 ? 'var(--red)' : 'var(--green)';
+}
+
+/** 割合ボタンを押したとき: 最大HPの1/nを加算（回復モードは減算） */
+function pressConst(n){
+  if(!getDefHpFull()) return;   // 最大HP未入力なら何もしない
+  constCounts[n] += (constMode === 'heal' ? -1 : 1);
+  syncConstFromCounts(getDefHpFull());
+  updateConstUI();
+  calcDmg();
+}
+
+/** ダメージ/回復モード切替 */
+function setConstMode(m){ constMode = m; updateConstUI(); }
+
+/** 合計を0に戻す（skipCalc=trueなら再計算しない） */
+function clearConst(skipCalc){
+  Object.keys(constCounts).forEach(n=>constCounts[n]=0);
+  document.getElementById('const-dmg').value = '';
+  updateConstUI();
+  if(!skipCalc) calcDmg();
+}
+
+/** 数字欄を直接入力したとき: 押した回数の表示を消して入力値をそのまま使う */
+function onConstInput(){
+  Object.keys(constCounts).forEach(n=>constCounts[n]=0);
+  updateConstUI();
+  calcDmg();
 }
 
 let tripleHits    = 1;          // トリプルアクセルの発数（1〜3）
@@ -2654,7 +2751,12 @@ function calcDmg(){
   const power=parseInt(document.getElementById('move-power').value)||0;
   // HP実数値にHP割合を掛けて実効HP（割合設定が100以外なら補正）
   const hpFull = parseInt(document.getElementById('def-hp').value)||0;
-  const hp     = hpPctOverride >= 100 ? hpFull : Math.max(1, Math.floor(hpFull * hpPctOverride / 100));
+  const hpBase = hpPctOverride >= 100 ? hpFull : Math.max(1, Math.floor(hpFull * hpPctOverride / 100));
+  // 定数ダメージ(＋)/回復(−)を現在HPへ1回だけ反映。最低1・最大は満タンまで
+  syncConstFromCounts(hpFull);   // 割合ボタンの回数から合計を再計算（最大HP変更に追従）
+  const constDmg = parseInt(document.getElementById('const-dmg')?.value) || 0;
+  updateConstUI(hpFull);
+  const hp = hpFull ? Math.min(hpFull, Math.max(1, hpBase - constDmg)) : hpBase;
 
   // 技タイプを先に取得（フィールド・天気・砂嵐/雪補正の判定に使用）
   const currentWaza = (typeof WD !== 'undefined')
@@ -2820,7 +2922,7 @@ function calcDmg(){
   // ダメージ補正
   // マルチスケイルはHP満タン（100%）かつ1発目のみ発動
   // 半減実はHPに関係なく常に発動（ただし複数攻撃は1発目のみ）
-  const isFullHp = hpPctOverride >= 100;
+  const isFullHp = hpPctOverride >= 100 && constDmg <= 0;  // 定数ダメージでHPが減っていれば満タン扱いにしない
   // 1発目用：マルチスケイルはHP満タン時のみ、半減実は常に有効
   const damageRateFinal1 = Math.round(Math.round(Math.round(Math.round(wall*damageRate.atkAbi/4096)*(isFullHp?damageRate.defAbi:4096)/4096)*damageRate.atkItem/4096)*damageRate.defItem/4096);
   // 2発目以降：マルチスケイル無効、半減実も無効（HPが減っているため）
@@ -2973,7 +3075,7 @@ function updateHpBar(minDmg, maxDmg, hp){
   const hpFull = parseInt(document.getElementById('def-hp').value) || hp;
 
   // HP割合削減分（右端から灰色で表示する幅）
-  const hpPctLoss = hpPctOverride >= 100 ? 0 : (hpFull - hp) / hpFull * 100;
+  const hpPctLoss = hp >= hpFull ? 0 : (hpFull - hp) / hpFull * 100;
 
   // 残りHPの幅（フルHP基準、最小ダメ後・最大ダメ後）
   const minRemain = Math.max(0, (hp - maxDmg) / hpFull * 100);
@@ -3473,7 +3575,7 @@ function resetAll(){
   atkBaseRaw=defBaseRaw=hpBaseRaw=null;
   atkRank=defRank=0;
   ['atk-poke-inp','def-poke-inp','move-inp'].forEach(id=>document.getElementById(id).value='');
-  ['atk-val','def-val','def-hp','move-power'].forEach(id=>document.getElementById(id).value='');
+  ['atk-val','def-val','def-hp','move-power','const-dmg'].forEach(id=>document.getElementById(id).value='');
   ['atk-ev','def-ev','hp-ev'].forEach(id=>{ document.getElementById(id).value='0'; updateEvTogBtn(id); });
   ['mod-crit','mod-burn','mod-wall','mod-charge','mod-bond'].forEach(id=>document.getElementById(id).checked=false);
   ['atk-nat','def-nat'].forEach(id=>{ const el=document.getElementById(id); if(el) el.checked=false; });
@@ -3525,6 +3627,7 @@ function resetAll(){
   ['atk','def'].forEach(s => setAbilityMode(s, 'native'));
   tripleHits = 1; multiHits = 1;
   updateCondPower(null);
+  constMode = 'dmg'; clearConst(true);   // 定数ダメージの回数・モードを初期化
   const triWrap = document.getElementById('triple-hits');
   if(triWrap) triWrap.classList.remove('show');
   const multiSec = document.getElementById('multi-hit-section');
