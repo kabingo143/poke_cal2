@@ -1,8 +1,7 @@
-// キャッシュ名（静的ファイル用）
-const CACHE = 'poke-dmg-static-v1';
+// キャッシュ名（変更すると古いキャッシュが破棄される）
+const CACHE = 'poke-dmg-static-v2';
 
-// キャッシュする静的ファイル（データファイルのみ）
-// index.htmlは常にネットから取得するためここには含めない
+// 事前キャッシュするファイル（オフライン用）
 const STATIC_FILES = [
   './pokemon.js',
   './waza.js',
@@ -12,7 +11,7 @@ const STATIC_FILES = [
   './pokemon_ng.js'
 ];
 
-// インストール時：静的ファイルのみキャッシュ
+// インストール時：静的ファイルをキャッシュ
 self.addEventListener('install', e => {
   e.waitUntil(
     caches.open(CACHE)
@@ -30,37 +29,42 @@ self.addEventListener('activate', e => {
   );
 });
 
+// ネットワーク優先：オンラインなら常に最新を取得してキャッシュ更新、失敗時のみキャッシュを使う
+function networkFirst(req){
+  // no-cache でブラウザのHTTPキャッシュに古いファイルが残っていても再確認させる
+  return fetch(req, { cache: 'no-cache' })
+    .then(res => {
+      if(res && res.ok){
+        const clone = res.clone();
+        caches.open(CACHE).then(c => c.put(req, clone));
+      }
+      return res;
+    })
+    .catch(() => caches.match(req));   // オフライン時はキャッシュから
+}
+
+// キャッシュ優先：キャッシュになければネット取得して保存（アイコン等の変わらないファイル用）
+function cacheFirst(req){
+  return caches.match(req).then(cached => {
+    if(cached) return cached;
+    return fetch(req).then(res => {
+      if(res && res.ok){
+        const clone = res.clone();
+        caches.open(CACHE).then(c => c.put(req, clone));
+      }
+      return res;
+    });
+  });
+}
+
 // フェッチ戦略：
-// - index.html → ネットワーク優先（失敗時のみキャッシュ）
-// - その他    → キャッシュ優先（なければネット取得してキャッシュ）
+// - HTML と データ(.js) → ネットワーク優先（更新が即反映される）
+// - その他（アイコン・manifest） → キャッシュ優先
 self.addEventListener('fetch', e => {
+  if(e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   const isHtml = url.pathname.endsWith('.html') || url.pathname.endsWith('/');
+  const isJs   = url.pathname.endsWith('.js');
 
-  if (isHtml) {
-    // index.html は常にネットワークから取得し、オフライン時のみキャッシュ利用
-    e.respondWith(
-      fetch(e.request)
-        .then(res => {
-          // 取得成功したらキャッシュを更新して返す
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
-          return res;
-        })
-        .catch(() => caches.match(e.request)) // オフライン時はキャッシュから
-    );
-  } else {
-    // 静的ファイルはキャッシュ優先
-    e.respondWith(
-      caches.match(e.request).then(cached => {
-        if (cached) return cached;
-        // キャッシュになければネットから取得してキャッシュに保存
-        return fetch(e.request).then(res => {
-          const clone = res.clone();
-          caches.open(CACHE).then(c => c.put(e.request, clone));
-          return res;
-        });
-      })
-    );
-  }
+  e.respondWith((isHtml || isJs) ? networkFirst(e.request) : cacheFirst(e.request));
 });

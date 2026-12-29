@@ -525,6 +525,15 @@ body {
 }
 .triple-hit-btn:active { opacity: .7; }
 
+/* ===== 条件で威力が変わる技の切替UI（威力欄の右側） ===== */
+.cond-power { display: none; gap: 4px; align-items: center; flex-wrap: wrap; }
+.cond-power.show { display: flex; }
+.cond-power select {
+  background: var(--inp-bg); border: 1px solid var(--inp-bdr);
+  border-radius: 6px; color: var(--text);
+  font-size: 11px; font-weight: 700; padding: 4px 6px;
+}
+
 /* 特性 固有/汎用トグルボタン */
 .ab-mode-btn {
   background: var(--inp-bg); border: 1px solid var(--inp-bdr);
@@ -1045,7 +1054,9 @@ body {
     <div class="row">
       <span class="lbl">威力</span>
       <input class="inp-num" type="number" id="move-power" placeholder="—"
-        oninput="calcDmg()" onclick="this.select()" min="1" max="999" style="width:80px;">
+        oninput="syncCondActive();calcDmg()" onclick="this.select()" min="1" max="999" style="width:80px;">
+      <!-- 条件で威力が変わる技のとき表示される切替UI（JSで生成） -->
+      <div class="cond-power" id="cond-power"></div>
       <!-- トリプルアクセル選択時のみ表示される発数ボタン -->
       <div class="triple-hits" id="triple-hits">
         <button class="triple-hit-btn active" id="triple-hit-1" onclick="setTripleHits(1)">1発</button>
@@ -1244,6 +1255,71 @@ let wazaAcIdx = -1;
 let hpPctOverride = 100;       // HP割合（0〜100）、100=フルHP
 let drawerOpen    = false;      // ドロワー開閉状態
 let swipeStartY   = 0;          // スワイプ開始Y座標
+// 条件で威力が変わる技: [表示名, 威力] の選択肢（先頭が初期値）
+// type 'btn' = ボタン切替 / 'sel' = プルダウン
+const COND_MOVES = {
+  'からげんき':   {type:'btn', opts:[['通常 70',70],['状態異常 140',140]]},
+  'おはかまいり': {type:'sel', opts:[['0回 50',50],['1回 100',100],['2回 150',150],['3回 200',200]]},
+  'ベノムショック':{type:'btn', opts:[['通常 65',65],['どく 130',130]]},
+  'たたりめ':     {type:'btn', opts:[['通常 65',65],['状態異常 130',130]]},
+  'しおみず':     {type:'btn', opts:[['通常 65',65],['HP半分以下 130',130]]},
+  'アクロバット': {type:'btn', opts:[['通常 55',55],['持ち物なし 110',110]]},
+  'かたきうち':   {type:'btn', opts:[['通常 70',70],['味方が倒れた 140',140]]},
+  'エラがみ':     {type:'btn', opts:[['通常 85',85],['先に攻撃 170',170]]}
+};
+let condMove = null;   // 現在の条件付き技名（なければnull）
+
+/** 技に応じて威力の切替UIを作る/消す。対象技は先頭の選択肢を威力欄にセットする */
+function updateCondPower(name){
+  const wrap = document.getElementById('cond-power');
+  if(!wrap) return;
+  const def = COND_MOVES[name];
+  condMove = def ? name : null;
+  wrap.classList.toggle('show', !!def);
+  wrap.innerHTML = '';
+  if(!def) return;
+  if(def.type === 'sel'){
+    const sel = document.createElement('select');
+    sel.id = 'cond-sel';
+    sel.innerHTML = def.opts.map((o,i)=>`<option value="${i}">${o[0]}</option>`).join('');
+    sel.onchange = () => setCondOpt(parseInt(sel.value));
+    wrap.appendChild(sel);
+  } else {
+    def.opts.forEach((o,i)=>{
+      const b = document.createElement('button');
+      b.className = 'triple-hit-btn';   // トリプルアクセルのボタンと同じ見た目
+      b.textContent = o[0];
+      b.onclick = () => setCondOpt(i);
+      wrap.appendChild(b);
+    });
+  }
+  setCondOpt(0, true);   // 初期値を威力欄へ（再計算は呼び出し元で行う）
+}
+
+/** 選択肢iの威力を威力欄にセットして再計算 */
+function setCondOpt(i, skipCalc){
+  const def = COND_MOVES[condMove];
+  if(!def) return;
+  document.getElementById('move-power').value = def.opts[i][1];
+  syncCondActive();
+  if(!skipCalc) calcDmg();
+}
+
+/** 威力欄の値に合う選択肢を強調（手入力で外れたら選択なし） */
+function syncCondActive(){
+  const def = COND_MOVES[condMove];
+  if(!def) return;
+  const pw = parseInt(document.getElementById('move-power').value);
+  const idx = def.opts.findIndex(o=>o[1]===pw);
+  if(def.type === 'sel'){
+    const sel = document.getElementById('cond-sel');
+    if(sel) sel.selectedIndex = idx;   // 該当なしは-1（空表示）
+  } else {
+    document.querySelectorAll('#cond-power .triple-hit-btn')
+      .forEach((b,i)=>b.classList.toggle('active', i===idx));
+  }
+}
+
 let tripleHits    = 1;          // トリプルアクセルの発数（1〜3）
 let multiHits     = 1;          // 連続技の発数（1〜5）
 
@@ -1361,6 +1437,7 @@ const ABILITY_MAP = {
   'きもったま':     {side:'atk', special:'kimottama'},  // ゴースト無効解除
   'しんがん':       {side:'atk', special:'kimottama'},  // きもったまと同仕様
   'リベロ':         {side:'atk', special:'libero'},     // へんげんじざいと同仕様
+  'へんげんじざい': {side:'atk', special:'libero'},     // 全ての技でタイプ一致（STABはautoTypeCalc側で処理）
   'りゅうのあぎと': {side:'atk', type:'power', val:6144, moveType:'ドラゴン'},  // ドラゴン技のみ威力×1.5
 };
 
@@ -1927,6 +2004,7 @@ function acKey(e, side){
 function wazaSearch(q){
   const drop = document.getElementById('waza-drop');
   wazaAcIdx = -1;
+  if(q !== condMove) updateCondPower(null);   // 技名を変えたら切替UIを消す
   if(!q){ drop.classList.remove('show'); return; }
   const hits = searchWaza(q);
   if(!hits.length){ drop.classList.remove('show'); return; }
@@ -2012,6 +2090,8 @@ function wazaSelect(name, power, cat){
     if(multiSec)   multiSec.style.display = ''; // 連続技セクションを表示
     tripleHits = 1;
   }
+  // 条件で威力が変わる技なら切替UIを表示（それ以外は非表示）
+  updateCondPower(name);
   // 参照ステータスラベルを更新
   updateAtkStatRefLabel(name);
   autoTypeCalc();
@@ -3444,6 +3524,7 @@ function resetAll(){
   // 特性モードを固有に戻す
   ['atk','def'].forEach(s => setAbilityMode(s, 'native'));
   tripleHits = 1; multiHits = 1;
+  updateCondPower(null);
   const triWrap = document.getElementById('triple-hits');
   if(triWrap) triWrap.classList.remove('show');
   const multiSec = document.getElementById('multi-hit-section');
